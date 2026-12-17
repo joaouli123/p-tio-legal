@@ -117,6 +117,7 @@ function NovoVeiculoDialog({ open, onClose, onSaved }: { open: boolean; onClose:
   const [error, setError] = useState("");
   const [lookupStatus, setLookupStatus] = useState<'idle'|'loading'|'found'|'duplicate'|'error'>('idle');
   const [lookupMessage, setLookupMessage] = useState('');
+  const [lookupAlert, setLookupAlert] = useState<{ rouboFurto: boolean; situacao?: string; restricoes: string[] } | null>(null);
   const [duplicateInfo, setDuplicateInfo] = useState<{id:string;status:string;modelo:string}|null>(null);
 
   const set = (k: keyof typeof EMPTY_FORM, v: string) => setForm(f => ({ ...f, [k]: v }));
@@ -134,6 +135,7 @@ function NovoVeiculoDialog({ open, onClose, onSaved }: { open: boolean; onClose:
     if (placa.length < 7) { setLookupStatus('idle'); setLookupMessage(''); setDuplicateInfo(null); return; }
     setLookupStatus('loading');
     setLookupMessage('');
+    setLookupAlert(null);
     const timer = setTimeout(async () => {
       try {
         // 1. Verify own database first
@@ -175,8 +177,16 @@ function NovoVeiculoDialog({ open, onClose, onSaved }: { open: boolean; onClose:
             cor_consulta: payload.data.cor || '',
             tipo_consulta: payload.data.tipo || '',
           }));
+          const restricoes: string[] = Array.isArray(payload.data.restricoes) ? payload.data.restricoes : [];
+          const situacao: string | undefined = payload.data.situacao;
+          const situacaoComAlerta = !!situacao && !/^sem restri/i.test(situacao);
+          setLookupAlert(payload.data.alertaRouboFurto || situacaoComAlerta || restricoes.length
+            ? { rouboFurto: !!payload.data.alertaRouboFurto, situacao, restricoes }
+            : null);
           setLookupStatus('found');
-          setLookupMessage('Dados preenchidos automaticamente.');
+          setLookupMessage(payload.data.chassi
+            ? 'Dados preenchidos automaticamente.'
+            : 'Dados preenchidos automaticamente. Chassi não veio na consulta, preencha manualmente.');
           return;
         }
 
@@ -307,6 +317,19 @@ function NovoVeiculoDialog({ open, onClose, onSaved }: { open: boolean; onClose:
               </div>
               {lookupStatus === 'found' && lookupMessage && (
                 <p className="text-xs text-green-500">{lookupMessage}</p>
+              )}
+              {lookupStatus === 'found' && lookupAlert?.rouboFurto && (
+                <div className="rounded-md border border-red-500/60 bg-red-500/10 p-2 text-xs font-semibold text-red-500">
+                  ALERTA: placa com registro de roubo/furto{lookupAlert.situacao ? ` (${lookupAlert.situacao})` : ''}.
+                </div>
+              )}
+              {lookupStatus === 'found' && lookupAlert && !lookupAlert.rouboFurto && (
+                <div className="rounded-md border border-yellow-500/60 bg-yellow-500/10 p-2 text-xs text-yellow-600">
+                  Atenção: {[lookupAlert.situacao && !/^sem restri/i.test(lookupAlert.situacao) ? lookupAlert.situacao : '', ...lookupAlert.restricoes].filter(Boolean).join(' · ')}
+                </div>
+              )}
+              {lookupStatus === 'found' && lookupAlert === null && (
+                <p className="text-xs text-muted-foreground">Situação: sem restrição.</p>
               )}
               {lookupStatus === 'duplicate' && duplicateInfo && (
                 <p className="text-xs text-yellow-500">

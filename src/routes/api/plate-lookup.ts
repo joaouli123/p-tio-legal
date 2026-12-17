@@ -9,6 +9,9 @@ type PlateLookupPayload = {
   tipo?: 'automovel' | 'motocicleta' | 'caminhao' | 'van_utilitario' | 'onibus' | 'outro';
   municipio?: string;
   uf?: string;
+  situacao?: string;
+  restricoes?: string[];
+  alertaRouboFurto?: boolean;
 };
 
 type PlateLookupResult =
@@ -111,7 +114,23 @@ function toLookupPayload(payload: Record<string, unknown>): PlateLookupPayload |
   const ano = pickString(payload, ['ano', 'ANO']);
   const anoModelo = pickString(payload, ['anoModelo', 'ANO_MODELO', 'ano_modelo']);
   const cor = titleCase(pickString(payload, ['cor', 'COR']));
-  const chassi = pickString(payload, ['chassi', 'CHASSI']);
+  // A API costuma devolver o chassi do topo nulo ou mascarado; o completo vem em extra.chassi.
+  const chassi = [
+    pickString(payload, ['chassi', 'CHASSI']),
+    pickNestedString(payload, ['extra'], ['chassi', 'CHASSI']),
+  ].find((value) => value && !value.includes('*'));
+  const situacao = pickString(payload, ['situacao', 'SITUACAO']);
+  const extra = payload.extra && typeof payload.extra === 'object' && !Array.isArray(payload.extra)
+    ? (payload.extra as Record<string, unknown>)
+    : {};
+  const restricoes = Object.keys(extra)
+    .filter((key) => /^restricao_\d+$/i.test(key))
+    .sort()
+    .map((key) => extra[key])
+    .filter((value): value is string => typeof value === 'string' && !!value.trim())
+    .map((value) => value.trim())
+    .filter((value) => !/^sem restri/i.test(value.normalize('NFD').replace(/[\u0300-\u036f]/g, '')));
+  const alertaRouboFurto = [situacao ?? '', ...restricoes].some((value) => /roub|furt/i.test(value));
   const tipo = mapTipo(
     pickString(payload, ['TIPO', 'tipo', 'tipoVeiculo', 'tipo_veiculo'])
       ?? pickNestedString(payload, ['extra'], ['tipo_veiculo', 'tipoVeiculo', 'segmento']),
@@ -126,10 +145,13 @@ function toLookupPayload(payload: Record<string, unknown>): PlateLookupPayload |
     marcaModelo,
     ...(ano ? { ano: anoModelo && anoModelo !== ano ? `${ano}/${anoModelo}` : ano } : {}),
     ...(cor ? { cor } : {}),
-    ...(chassi && !chassi.includes('*') ? { chassi: chassi.toUpperCase() } : {}),
+    ...(chassi ? { chassi: chassi.toUpperCase() } : {}),
     ...(tipo ? { tipo } : {}),
     ...(municipio ? { municipio } : {}),
     ...(uf ? { uf } : {}),
+    ...(situacao ? { situacao } : {}),
+    ...(restricoes.length ? { restricoes } : {}),
+    alertaRouboFurto,
   };
 }
 
