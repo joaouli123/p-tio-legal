@@ -1,5 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { PageHeader } from "@/components/PageHeader";
 import { PlateStatusBadge } from "@/components/PlateStatusBadge";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -9,10 +9,23 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { ArrowLeft, Car, FileText, Clock, Loader2, Save } from "lucide-react";
+import { ArrowLeft, Car, FileText, Clock, Loader2, Save, Video, Copy, Check, ExternalLink, Printer, Upload } from "lucide-react";
 import { getVeiculo, getHistorico, updateVeiculo, addHistorico, type Veiculo, type HistoricoItem } from "@/lib/db";
 import { PLATE_STATUS_LABELS, resolvePlateStatus, type PlateStatus } from "@/lib/plate-status";
 import { supabase } from "@/lib/supabase";
+
+const PHOTO_BUCKET = "fotos-veiculos";
+const VIDEO_MAX_BYTES = 500 * 1024 * 1024;
+// Link do vídeo precisa durar para sempre (vai impresso no laudo / QR Code).
+const VIDEO_LINK_TTL_SECONDS = 60 * 60 * 24 * 365 * 10;
+
+function buildQrUrl(value: string) {
+  return `https://api.qrserver.com/v1/create-qr-code/?size=220x220&margin=0&data=${encodeURIComponent(value)}`;
+}
+
+function escapeHtml(value: string) {
+  return value.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c] as string));
+}
 
 export const Route = createFileRoute("/veiculos/$id")({
   component: VeiculoDetailPage,
@@ -30,6 +43,83 @@ function VeiculoDetailPage() {
   const [saved, setSaved] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<Partial<Veiculo>>({});
+  const videoInputRef = useRef<HTMLInputElement>(null);
+  const [videoUploading, setVideoUploading] = useState(false);
+  const [videoNotice, setVideoNotice] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [copiedVideoId, setCopiedVideoId] = useState<string | null>(null);
+
+  const videos = historico.filter((h) => h.tipo === "video" && h.detalhe?.startsWith("http"));
+
+  const handleVideoFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    if (!file.type.startsWith("video/")) {
+      setVideoNotice({ type: "error", text: "Selecione um arquivo de vídeo (MP4, MOV, WEBM)." });
+      return;
+    }
+    if (file.size > VIDEO_MAX_BYTES) {
+      setVideoNotice({ type: "error", text: `O vídeo tem ${(file.size / 1024 / 1024).toFixed(0)} MB. O limite é 500 MB.` });
+      return;
+    }
+    setVideoUploading(true);
+    setVideoNotice(null);
+    try {
+      const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(-100) || "video.mp4";
+      const storagePath = `${id}/video_${Date.now()}_${safeName}`;
+      const { error: uploadError } = await supabase.storage
+        .from(PHOTO_BUCKET)
+        .upload(storagePath, file, { upsert: false, contentType: file.type || "video/mp4" });
+      if (uploadError) throw uploadError;
+      const { data: signed, error: signError } = await supabase.storage
+        .from(PHOTO_BUCKET)
+        .createSignedUrl(storagePath, VIDEO_LINK_TTL_SECONDS);
+      if (signError || !signed?.signedUrl) throw signError ?? new Error("Não foi possível gerar o link do vídeo.");
+      const { data: { user } } = await supabase.auth.getUser();
+      await addHistorico({
+        veiculo_id: id,
+        tipo: "video",
+        titulo: `Vídeo anexado: ${file.name}`,
+        detalhe: signed.signedUrl,
+        usuario_nome: user?.email ?? "Sistema",
+      });
+      setHistorico(await getHistorico(id));
+      setVideoNotice({ type: "success", text: "Vídeo enviado. O link já está pronto para copiar ou imprimir." });
+    } catch (err: any) {
+      console.error(err);
+      setVideoNotice({ type: "error", text: err?.message ?? "Não foi possível enviar o vídeo." });
+    } finally {
+      setVideoUploading(false);
+    }
+  };
+
+  const copyVideoLink = async (videoId: string, url: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+    } catch {
+      window.prompt("Copie o link do vídeo:", url);
+    }
+    setCopiedVideoId(videoId);
+    setTimeout(() => setCopiedVideoId(null), 2000);
+  };
+
+  const printVideoLink = (url: string, titulo: string) => {
+    if (!veiculo) return;
+    const win = window.open("", "_blank", "width=720,height=860");
+    if (!win) return;
+    win.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Vídeo ${escapeHtml(veiculo.placa)}</title>
+      <style>body{font-family:Arial,sans-serif;padding:32px;color:#111}h1{font-size:20px;margin:0 0 4px}p{margin:4px 0;font-size:13px}
+      .qr{margin:24px 0}.link{word-break:break-all;font-size:11px;color:#333;border:1px solid #ccc;padding:8px;border-radius:6px}</style></head>
+      <body><h1>Vídeo do veículo ${escapeHtml(veiculo.placa)}</h1>
+      <p>${escapeHtml(veiculo.marca_modelo)}${veiculo.chassi ? ` • Chassi ${escapeHtml(veiculo.chassi)}` : ""}</p>
+      ${veiculo.processo ? `<p>Processo: ${escapeHtml(veiculo.processo)}</p>` : ""}
+      <p>${escapeHtml(titulo)}</p>
+      <div class="qr"><img src="${buildQrUrl(url)}" width="220" height="220" alt="QR Code do vídeo"/></div>
+      <p>Aponte a câmera do celular para o QR Code ou acesse o link:</p>
+      <p class="link">${escapeHtml(url)}</p>
+      <script>window.onload=function(){setTimeout(function(){window.print()},400)}<\/script></body></html>`);
+    win.document.close();
+  };
 
   useEffect(() => {
     Promise.all([getVeiculo(id), getHistorico(id)])
@@ -168,6 +258,9 @@ function VeiculoDetailPage() {
           </TabsTrigger>
           <TabsTrigger value="processo" className="gap-2 data-[state=active]:bg-gradient-gold data-[state=active]:text-primary-foreground">
             <FileText className="h-4 w-4" /> Processo
+          </TabsTrigger>
+          <TabsTrigger value="videos" className="gap-2 data-[state=active]:bg-gradient-gold data-[state=active]:text-primary-foreground">
+            <Video className="h-4 w-4" /> Vídeos{videos.length ? ` (${videos.length})` : ""}
           </TabsTrigger>
           <TabsTrigger value="historico" className="gap-2 data-[state=active]:bg-gradient-gold data-[state=active]:text-primary-foreground">
             <Clock className="h-4 w-4" /> Histórico
@@ -325,6 +418,61 @@ function VeiculoDetailPage() {
           </div>
         </TabsContent>
 
+        <TabsContent value="videos" className="mt-4">
+          <div className="rounded-xl bg-gradient-card border border-border p-6 shadow-elegant space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="font-semibold text-lg">Vídeos do veículo</h3>
+                <p className="text-xs text-muted-foreground">Envie o vídeo (ex.: da destruição) e o sistema gera um link para copiar, abrir ou imprimir com QR Code.</p>
+              </div>
+              <input ref={videoInputRef} type="file" accept="video/*" className="hidden" onChange={(e) => void handleVideoFile(e)} />
+              <Button onClick={() => videoInputRef.current?.click()} disabled={videoUploading} className="gap-2 bg-gradient-gold text-primary-foreground hover:opacity-90">
+                {videoUploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
+                {videoUploading ? "Enviando vídeo…" : "Adicionar vídeo"}
+              </Button>
+            </div>
+            {videoUploading && (
+              <p className="text-xs text-muted-foreground">Enviando… vídeos grandes podem levar alguns minutos, não feche a página.</p>
+            )}
+            {videoNotice && (
+              <div className={`rounded-lg border p-3 text-sm ${videoNotice.type === "success" ? "bg-success/10 border-success/30 text-success" : "bg-destructive/10 border-destructive/30 text-destructive"}`}>
+                {videoNotice.text}
+              </div>
+            )}
+            {videos.length === 0 ? (
+              <div className="flex flex-col items-center justify-center py-12 gap-2 text-muted-foreground">
+                <Video className="h-12 w-12 opacity-30" />
+                <p className="font-medium">Nenhum vídeo anexado</p>
+              </div>
+            ) : (
+              <ul className="space-y-3">
+                {videos.map((v) => (
+                  <li key={v.id} className="rounded-lg border border-border bg-muted/20 p-4 flex flex-col sm:flex-row gap-4">
+                    <img src={buildQrUrl(v.detalhe!)} alt="QR Code do vídeo" className="h-24 w-24 rounded bg-white p-1 shrink-0" />
+                    <div className="min-w-0 flex-1 space-y-2">
+                      <p className="font-semibold text-sm">{v.titulo}</p>
+                      <p className="text-xs text-muted-foreground">{new Date(v.created_at).toLocaleString("pt-BR")}{v.usuario_nome ? ` • ${v.usuario_nome}` : ""}</p>
+                      <Input readOnly value={v.detalhe} onFocus={(e) => e.currentTarget.select()} className="bg-muted/40 font-mono text-xs" />
+                      <div className="flex flex-wrap gap-2">
+                        <Button size="sm" variant="outline" className="gap-2" onClick={() => void copyVideoLink(v.id, v.detalhe!)}>
+                          {copiedVideoId === v.id ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+                          {copiedVideoId === v.id ? "Copiado" : "Copiar link"}
+                        </Button>
+                        <Button size="sm" variant="outline" className="gap-2" asChild>
+                          <a href={v.detalhe} target="_blank" rel="noreferrer"><ExternalLink className="h-4 w-4" /> Abrir</a>
+                        </Button>
+                        <Button size="sm" variant="outline" className="gap-2" onClick={() => printVideoLink(v.detalhe!, v.titulo)}>
+                          <Printer className="h-4 w-4" /> Imprimir QR Code
+                        </Button>
+                      </div>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </TabsContent>
+
         <TabsContent value="historico" className="mt-4">
           <div className="rounded-xl bg-gradient-card border border-border shadow-elegant overflow-hidden">
             <div className="p-5 border-b border-border">
@@ -343,7 +491,9 @@ function VeiculoDetailPage() {
                     <span className="absolute -left-1.75 h-3 w-3 rounded-full bg-gold border-2 border-sidebar" />
                     <p className="text-xs text-muted-foreground">{new Date(h.created_at).toLocaleString('pt-BR')}</p>
                     <p className="font-semibold text-sm">{h.titulo}</p>
-                    {h.detalhe && <p className="text-xs text-muted-foreground">{h.detalhe}</p>}
+                    {h.detalhe && (h.tipo === "video" && h.detalhe.startsWith("http")
+                      ? <a href={h.detalhe} target="_blank" rel="noreferrer" className="text-xs text-gold underline">Abrir vídeo</a>
+                      : <p className="text-xs text-muted-foreground">{h.detalhe}</p>)}
                     {h.usuario_nome && <p className="text-xs text-muted-foreground">Por: {h.usuario_nome}</p>}
                   </li>
                 ))}
