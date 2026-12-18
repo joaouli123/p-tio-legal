@@ -117,6 +117,7 @@ function NovoVeiculoDialog({ open, onClose, onSaved }: { open: boolean; onClose:
   const [error, setError] = useState("");
   const [lookupStatus, setLookupStatus] = useState<'idle'|'loading'|'found'|'duplicate'|'error'>('idle');
   const [lookupMessage, setLookupMessage] = useState('');
+  const [complementares, setComplementares] = useState<Array<{ label: string; value: string }>>([]);
   const [lookupAlert, setLookupAlert] = useState<{ rouboFurto: boolean; situacao?: string; restricoes: string[] } | null>(null);
   const [duplicateInfo, setDuplicateInfo] = useState<{id:string;status:string;modelo:string}|null>(null);
 
@@ -136,6 +137,7 @@ function NovoVeiculoDialog({ open, onClose, onSaved }: { open: boolean; onClose:
     setLookupStatus('loading');
     setLookupMessage('');
     setLookupAlert(null);
+    setComplementares([]);
     const timer = setTimeout(async () => {
       try {
         // 1. Verify own database first
@@ -177,6 +179,7 @@ function NovoVeiculoDialog({ open, onClose, onSaved }: { open: boolean; onClose:
             cor_consulta: payload.data.cor || '',
             tipo_consulta: payload.data.tipo || '',
           }));
+          setComplementares(Array.isArray(payload.data.complementares) ? payload.data.complementares : []);
           const restricoes: string[] = Array.isArray(payload.data.restricoes) ? payload.data.restricoes : [];
           const situacao: string | undefined = payload.data.situacao;
           const situacaoComAlerta = !!situacao && !/^sem restri/i.test(situacao);
@@ -239,9 +242,11 @@ function NovoVeiculoDialog({ open, onClose, onSaved }: { open: boolean; onClose:
         setor: form.setor || undefined,
         local_vaga: localVaga || undefined,
         observacoes: form.observacoes || undefined,
+        informacoes_complementares: lookupStatus === 'found' && complementares.length ? complementares : undefined,
         registrado_por: user?.id,
       });
       setForm(EMPTY_FORM);
+      setComplementares([]);
       onSaved();
       onClose();
     } catch (err: any) {
@@ -330,6 +335,19 @@ function NovoVeiculoDialog({ open, onClose, onSaved }: { open: boolean; onClose:
               )}
               {lookupStatus === 'found' && lookupAlert === null && (
                 <p className="text-xs text-muted-foreground">Situação: sem restrição.</p>
+              )}
+              {lookupStatus === 'found' && complementares.length > 0 && (
+                <details open className="rounded-md border border-border bg-muted/30 p-2 text-xs">
+                  <summary className="cursor-pointer font-semibold text-muted-foreground">Informações complementares</summary>
+                  <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+                    {complementares.map((item) => (
+                      <div key={item.label} className="contents">
+                        <dt className="text-muted-foreground">{item.label}</dt>
+                        <dd className="font-mono text-right break-all">{item.value}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </details>
               )}
               {lookupStatus === 'duplicate' && duplicateInfo && (
                 <p className="text-xs text-yellow-500">

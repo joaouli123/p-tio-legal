@@ -12,7 +12,52 @@ type PlateLookupPayload = {
   situacao?: string;
   restricoes?: string[];
   alertaRouboFurto?: boolean;
+  complementares?: Array<{ label: string; value: string }>;
 };
+
+// Campos de "Informações complementares" (extra da API Placas), na ordem de exibição.
+const COMPLEMENTARY_FIELDS: Array<[string, string]> = [
+  ['chassi', 'Chassi'],
+  ['caixa_cambio', 'Cx. câmbio'],
+  ['motor', 'Motor'],
+  ['eixo_traseiro_dif', 'Eixo traseiro'],
+  ['terceiro_eixo', 'Terceiro eixo'],
+  ['carroceria', 'Carroceria'],
+  ['renavam', 'Renavam'],
+  ['cilindradas', 'Cilindradas'],
+  ['potencia', 'Potência'],
+  ['combustivel', 'Combustível'],
+  ['quantidade_passageiro', 'Qtd. passageiros'],
+  ['tipo_veiculo', 'Tipo veículo'],
+  ['especie', 'Espécie'],
+  ['segmento', 'Segmento'],
+  ['sub_segmento', 'Subsegmento'],
+  ['tipo_carroceria', 'Tipo carroceria'],
+  ['nacionalidade', 'Nacionalidade'],
+  ['ano_fabricacao', 'Ano fabricação'],
+  ['ano_modelo', 'Ano modelo'],
+  ['peso_bruto_total', 'Peso bruto total'],
+  ['cap_maxima_tracao', 'Cap. máx. tração'],
+  ['eixos', 'Eixos'],
+  ['municipio', 'Município'],
+  ['uf_placa', 'UF placa'],
+  ['uf_faturado', 'UF faturamento'],
+  ['placa_modelo_novo', 'Placa Mercosul'],
+  ['placa_modelo_antigo', 'Placa modelo antigo'],
+];
+
+function buildComplementares(extra: Record<string, unknown>, chassi?: string) {
+  const items: Array<{ label: string; value: string }> = [];
+  for (const [key, label] of COMPLEMENTARY_FIELDS) {
+    let raw = key === 'chassi' ? chassi : extra[key];
+    if (typeof raw === 'number') raw = String(raw);
+    if (typeof raw !== 'string') continue;
+    const value = raw.trim();
+    if (!value || value === '0' || /^(indeterminad[oa]|desconhecid[oa]|nao identificad[oa])$/i.test(value.normalize('NFD').replace(/[\u0300-\u036f]/g, ''))) continue;
+    items.push({ label, value: key === 'chassi' ? value.toUpperCase() : value });
+  }
+  return items;
+}
 
 type PlateLookupResult =
   | { kind: 'found'; data: PlateLookupPayload; source: 'apiplacas' }
@@ -114,11 +159,14 @@ function toLookupPayload(payload: Record<string, unknown>): PlateLookupPayload |
   const ano = pickString(payload, ['ano', 'ANO']);
   const anoModelo = pickString(payload, ['anoModelo', 'ANO_MODELO', 'ano_modelo']);
   const cor = titleCase(pickString(payload, ['cor', 'COR']));
-  // A API costuma devolver o chassi do topo nulo ou mascarado; o completo vem em extra.chassi.
+  // A API costuma devolver no topo só o final do chassi (ex.: "78756"), nulo ou mascarado;
+  // o completo vem em extra.chassi. Fica com o candidato sem máscara mais longo.
   const chassi = [
     pickString(payload, ['chassi', 'CHASSI']),
     pickNestedString(payload, ['extra'], ['chassi', 'CHASSI']),
-  ].find((value) => value && !value.includes('*'));
+  ]
+    .filter((value): value is string => !!value && !value.includes('*'))
+    .sort((a, b) => b.length - a.length)[0];
   const situacao = pickString(payload, ['situacao', 'SITUACAO']);
   const extra = payload.extra && typeof payload.extra === 'object' && !Array.isArray(payload.extra)
     ? (payload.extra as Record<string, unknown>)
@@ -131,6 +179,7 @@ function toLookupPayload(payload: Record<string, unknown>): PlateLookupPayload |
     .map((value) => value.trim())
     .filter((value) => !/^sem restri/i.test(value.normalize('NFD').replace(/[\u0300-\u036f]/g, '')));
   const alertaRouboFurto = [situacao ?? '', ...restricoes].some((value) => /roub|furt/i.test(value));
+  const complementares = buildComplementares(extra, chassi);
   const tipo = mapTipo(
     pickString(payload, ['TIPO', 'tipo', 'tipoVeiculo', 'tipo_veiculo'])
       ?? pickNestedString(payload, ['extra'], ['tipo_veiculo', 'tipoVeiculo', 'segmento']),
@@ -152,6 +201,7 @@ function toLookupPayload(payload: Record<string, unknown>): PlateLookupPayload |
     ...(situacao ? { situacao } : {}),
     ...(restricoes.length ? { restricoes } : {}),
     alertaRouboFurto,
+    ...(complementares.length ? { complementares } : {}),
   };
 }
 

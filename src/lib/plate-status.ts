@@ -3,7 +3,10 @@ export type PlateStatus = 'regular' | 'em_verificacao' | 'divergente' | 'suspeit
 export const MISSING_PLATE_VALUE = 'SEM PLACA';
 export const SUPPRESSED_CHASSIS_VALUE = 'SUPRIMIDO';
 
+export type PlateInfoItem = { label: string; value: string };
+
 export type PlateStatusRecord = {
+  informacoes_complementares?: PlateInfoItem[];
   status_placa?: PlateStatus;
   placa_oficial?: string;
   marca_modelo_consulta?: string;
@@ -55,8 +58,19 @@ function isPlateStatus(value: string | undefined): value is PlateStatus {
     || value === 'suspeita_adulteracao';
 }
 
+function normalizeInfoItems(value: unknown): PlateInfoItem[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const items = value
+    .filter((item): item is PlateInfoItem => !!item && typeof item.label === 'string' && typeof item.value === 'string')
+    .map((item) => ({ label: item.label.trim(), value: item.value.trim() }))
+    .filter((item) => item.label && item.value);
+  return items.length ? items : undefined;
+}
+
 function normalizePlateMetadata(metadata: PlateStatusRecord): PlateStatusRecord {
+  const info = normalizeInfoItems(metadata.informacoes_complementares);
   return {
+    ...(info ? { informacoes_complementares: info } : {}),
     ...(isPlateStatus(metadata.status_placa) ? { status_placa: metadata.status_placa } : {}),
     ...(normalizeMetadataValue(metadata.placa_oficial) ? { placa_oficial: normalizeMetadataValue(metadata.placa_oficial) } : {}),
     ...(normalizeMetadataValue(metadata.marca_modelo_consulta) ? { marca_modelo_consulta: normalizeMetadataValue(metadata.marca_modelo_consulta) } : {}),
@@ -116,6 +130,7 @@ export function normalizeVehiclePlateRecord<T extends { observacoes?: string | n
     ano_consulta: record.ano_consulta,
     cor_consulta: record.cor_consulta,
     tipo_consulta: record.tipo_consulta,
+    informacoes_complementares: record.informacoes_complementares ?? extracted.metadata.informacoes_complementares,
   });
 
   return {

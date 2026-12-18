@@ -2,6 +2,7 @@ import { supabase } from './supabase';
 import {
   buildPlateMetadataPayload,
   normalizeVehiclePlateRecord,
+  type PlateInfoItem,
   type PlateStatus,
 } from './plate-status';
 
@@ -23,6 +24,7 @@ export interface Veiculo {
   placa: string;
   placa_oficial?: string;
   status_placa?: PlateStatus;
+  informacoes_complementares?: PlateInfoItem[];
   chassi?: string;
   marca_modelo: string;
   ano?: string;
@@ -147,7 +149,10 @@ function normalizeVeiculoRecord(record: Veiculo) {
 }
 
 function prepareVeiculoPayload<T extends Partial<Veiculo>>(payload: T) {
-  return buildPlateMetadataPayload(payload);
+  // informacoes_complementares não é coluna: vive só no bloco [PLATE_META] das observações.
+  const built: Record<string, unknown> = { ...buildPlateMetadataPayload(payload) };
+  delete built.informacoes_complementares;
+  return built as T;
 }
 
 function removeMissingOptionalVehicleColumn<T extends Record<string, unknown>>(payload: T, error: { message?: string; details?: string; hint?: string } | null) {
@@ -382,8 +387,14 @@ export async function createVeiculo(veiculo: Omit<Veiculo, 'id' | 'created_at' |
 }
 
 export async function updateVeiculo(id: string, updates: Partial<Veiculo>) {
-  await getScopedVehicleRecord(id);
+  const current = await getScopedVehicleRecord(id);
   if (updates.delegacia_nome !== undefined) await assertDelegaciaAccess(updates.delegacia_nome);
+
+  // Ao regravar as observações, preserva as informações complementares já salvas no bloco de metadados.
+  if (updates.observacoes !== undefined && updates.informacoes_complementares === undefined) {
+    const previous = normalizeVehiclePlateRecord(current).informacoes_complementares;
+    if (previous) updates = { ...updates, informacoes_complementares: previous };
+  }
 
   let payload = prepareVeiculoPayload(updates);
 

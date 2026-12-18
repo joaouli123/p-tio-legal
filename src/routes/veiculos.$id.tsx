@@ -400,6 +400,20 @@ function VeiculoDetailPage() {
               </div>
             </div>
           </div>
+          {veiculo.informacoes_complementares && veiculo.informacoes_complementares.length > 0 && (
+            <div className="mt-4 rounded-xl bg-gradient-card border border-border p-6 shadow-elegant space-y-3">
+              <h3 className="font-semibold text-lg">Informações complementares</h3>
+              <p className="text-xs text-muted-foreground">Dados retornados pela consulta da placa no cadastro. Confirme sempre junto ao Detran.</p>
+              <dl className="grid sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-3 text-sm">
+                {veiculo.informacoes_complementares.map((item) => (
+                  <div key={item.label}>
+                    <dt className="text-xs text-muted-foreground">{item.label}</dt>
+                    <dd className="font-mono font-semibold break-all">{item.value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+          )}
         </TabsContent>
 
         <TabsContent value="processo" className="mt-4">
