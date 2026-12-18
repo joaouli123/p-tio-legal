@@ -154,23 +154,22 @@
   }
 }
 
-@layer utilities {
-  .bg-gradient-gold { background-image: var(--gradient-gold); }
-  .bg-gradient-navy { background-image: var(--gradient-navy); }
-  .bg-gradient-card { background-image: var(--gradient-card); }
-  .bg-gradient-hero { background-image: var(--gradient-hero); }
-  .shadow-gold { box-shadow: var(--shadow-gold); }
-  .shadow-elegant { box-shadow: var(--shadow-elegant); }
-  .shadow-glow { box-shadow: var(--shadow-glow); }
-  .text-gradient-gold {
-    background: var(--gradient-gold);
-    -webkit-background-clip: text;
-    background-clip: text;
-    -webkit-text-fill-color: transparent;
-  }
-  .border-gold-subtle { border-color: oklch(0.758 0.152 75 / 30%); }
-  .ring-gold { --tw-ring-color: var(--gold); }
+/* @utility (Tailwind v4) para aceitar variantes como data-[state=active]: e hover: */
+@utility bg-gradient-gold { background-image: var(--gradient-gold); }
+@utility bg-gradient-navy { background-image: var(--gradient-navy); }
+@utility bg-gradient-card { background-image: var(--gradient-card); }
+@utility bg-gradient-hero { background-image: var(--gradient-hero); }
+@utility shadow-gold { box-shadow: var(--shadow-gold); }
+@utility shadow-elegant { box-shadow: var(--shadow-elegant); }
+@utility shadow-glow { box-shadow: var(--shadow-glow); }
+@utility text-gradient-gold {
+  background: var(--gradient-gold);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
 }
+@utility border-gold-subtle { border-color: oklch(0.758 0.152 75 / 30%); }
+@utility ring-gold { --tw-ring-color: var(--gold); }
 
 @keyframes shimmer {
   0% { background-position: -200% 0; }
