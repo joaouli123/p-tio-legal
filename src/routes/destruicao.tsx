@@ -14,6 +14,10 @@ import { supabase } from "@/lib/supabase";
 import { prepareImageForUpload } from "@/lib/image-upload";
 import { getSignedPhotoUrl, withSignedPhotoUrls } from "@/lib/storage";
 
+// Veículos que ainda podem entrar numa operação de destruição (não finalizados/destinados).
+const DESTRUCTION_ELIGIBLE_STATUS = new Set<string>(["no_patio", "em_analise", "aguardando"]);
+const DESTRUCTION_STATUS_LABEL: Record<string, string> = { no_patio: "No pátio", em_analise: "Em análise", aguardando: "Aguardando" };
+
 export const Route = createFileRoute("/destruicao")({
   component: DestruicaoPage,
   head: () => ({ meta: [{ title: "Destruição — Pátio Legal" }] }),
@@ -427,23 +431,26 @@ function DestruicaoPage() {
               </div>
               <div className="flex-1">
                 <h2 className="text-xl font-bold mb-1">Nova operação de destruição</h2>
-                <p className="text-sm text-muted-foreground">Selecione o veículo em análise e siga os passos obrigatórios.</p>
+                <p className="text-sm text-muted-foreground">Selecione o veículo (no pátio, em análise ou aguardando) e siga os passos obrigatórios.</p>
               </div>
             </div>
 
             <div className="grid sm:grid-cols-2 gap-4 mb-6">
               <div className="space-y-1">
-                <Label>Veículo em análise <span className="text-destructive">*</span></Label>
+                <Label>Veículo <span className="text-destructive">*</span></Label>
                 <Select value={selectedId} onValueChange={setSelectedId}>
                   <SelectTrigger className="bg-muted/40">
                     <SelectValue placeholder="Selecione o veículo…" />
                   </SelectTrigger>
                   <SelectContent>
-                    {veiculos.filter((v) => v.status === "em_analise").map(v => (
-                      <SelectItem key={v.id} value={v.id}>
-                        {v.placa} — {v.marca_modelo}
-                      </SelectItem>
-                    ))}
+                    {veiculos
+                      .filter((v) => DESTRUCTION_ELIGIBLE_STATUS.has(v.status))
+                      .sort((a, b) => a.placa.localeCompare(b.placa))
+                      .map(v => (
+                        <SelectItem key={v.id} value={v.id}>
+                          {v.placa} — {v.marca_modelo} · {DESTRUCTION_STATUS_LABEL[v.status] ?? v.status}
+                        </SelectItem>
+                      ))}
                   </SelectContent>
                 </Select>
               </div>
