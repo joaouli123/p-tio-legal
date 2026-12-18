@@ -120,6 +120,11 @@ function NovoVeiculoDialog({ open, onClose, onSaved }: { open: boolean; onClose:
   const [complementares, setComplementares] = useState<Array<{ label: string; value: string }>>([]);
   const [lookupAlert, setLookupAlert] = useState<{ rouboFurto: boolean; situacao?: string; restricoes: string[] } | null>(null);
   const [duplicateInfo, setDuplicateInfo] = useState<{id:string;status:string;modelo:string}|null>(null);
+  // Placa original/oficial digitada pelo usuário (vinda da listagem): tem consulta própria e prevalece.
+  const oficialManualRef = useRef(false);
+  const [origStatus, setOrigStatus] = useState<'idle'|'loading'|'found'|'error'>('idle');
+  const [origMessage, setOrigMessage] = useState('');
+  const [origAlert, setOrigAlert] = useState<string | null>(null);
 
   const set = (k: keyof typeof EMPTY_FORM, v: string) => setForm(f => ({ ...f, [k]: v }));
   const effectivePlateStatus = resolvePlateStatus(form);
@@ -165,6 +170,13 @@ function NovoVeiculoDialog({ open, onClose, onSaved }: { open: boolean; onClose:
         });
         const payload = await res.json();
 
+        if (payload.status === 'found' && payload.data && oficialManualRef.current) {
+          // Já há placa original consultada: ela manda nos dados; a ostentada só informa.
+          setLookupStatus('found');
+          setLookupMessage(`Placa ostentada pertence a: ${payload.data.marcaModelo}${payload.data.ano ? ` ${payload.data.ano}` : ''}. Mantidos os dados da placa original.`);
+          setLookupAlert(payload.data.alertaRouboFurto ? { rouboFurto: true, situacao: payload.data.situacao, restricoes: [] } : null);
+          return;
+        }
         if (payload.status === 'found' && payload.data) {
           setForm((current) => ({
             ...current,
@@ -202,6 +214,61 @@ function NovoVeiculoDialog({ open, onClose, onSaved }: { open: boolean; onClose:
     }, 800);
     return () => clearTimeout(timer);
   }, [form.placa, open]);
+
+  useEffect(() => {
+    if (!open || !oficialManualRef.current) { setOrigStatus('idle'); setOrigMessage(''); setOrigAlert(null); return; }
+    const original = form.placa_oficial.replace(/[^A-Z0-9]/g, '').toUpperCase();
+    const ostentada = form.placa.replace(/[^A-Z0-9]/g, '').toUpperCase();
+    if (original.length < 7 || original === ostentada) { setOrigStatus('idle'); setOrigMessage(''); setOrigAlert(null); return; }
+    setOrigStatus('loading');
+    setOrigMessage('');
+    setOrigAlert(null);
+    const timer = setTimeout(async () => {
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (!session?.access_token) {
+          setOrigStatus('error');
+          setOrigMessage('Sessão expirada. Faça login novamente para consultar a placa.');
+          return;
+        }
+        const res = await fetch(`/api/plate-lookup?plate=${encodeURIComponent(original)}`, {
+          signal: AbortSignal.timeout(8000),
+          headers: { Authorization: `Bearer ${session.access_token}` },
+        });
+        const payload = await res.json();
+        if (payload.status === 'found' && payload.data) {
+          const d = payload.data;
+          setForm((current) => ({
+            ...current,
+            marca_modelo: d.marcaModelo,
+            ano: d.ano || current.ano,
+            cor: d.cor || current.cor,
+            chassi: isSuppressedChassisValue(current.chassi) ? current.chassi : (d.chassi || current.chassi),
+            tipo: d.tipo || current.tipo,
+            marca_modelo_consulta: d.marcaModelo,
+            ano_consulta: d.ano || '',
+            cor_consulta: d.cor || '',
+            tipo_consulta: d.tipo || '',
+          }));
+          setComplementares(Array.isArray(d.complementares) ? d.complementares : []);
+          const restricoes: string[] = Array.isArray(d.restricoes) ? d.restricoes : [];
+          const avisos = [d.situacao && !/^sem restri/i.test(d.situacao) ? d.situacao : '', ...restricoes].filter(Boolean);
+          setOrigAlert(d.alertaRouboFurto
+            ? `ALERTA: placa original com registro de roubo/furto${d.situacao ? ` (${d.situacao})` : ''}.`
+            : avisos.length ? `Atenção: ${avisos.join(' · ')}` : null);
+          setOrigStatus('found');
+          setOrigMessage(`Placa original consultada: ${d.marcaModelo}${d.ano ? ` ${d.ano}` : ''}. Dados do veículo preenchidos por ela.`);
+          return;
+        }
+        setOrigStatus('error');
+        setOrigMessage(payload.message ?? 'Não foi possível consultar a placa original.');
+      } catch {
+        setOrigStatus('error');
+        setOrigMessage('Falha ao consultar a placa original.');
+      }
+    }, 800);
+    return () => clearTimeout(timer);
+  }, [form.placa_oficial, form.placa, open]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -242,11 +309,12 @@ function NovoVeiculoDialog({ open, onClose, onSaved }: { open: boolean; onClose:
         setor: form.setor || undefined,
         local_vaga: localVaga || undefined,
         observacoes: form.observacoes || undefined,
-        informacoes_complementares: lookupStatus === 'found' && complementares.length ? complementares : undefined,
+        informacoes_complementares: (lookupStatus === 'found' || origStatus === 'found') && complementares.length ? complementares : undefined,
         registrado_por: user?.id,
       });
       setForm(EMPTY_FORM);
       setComplementares([]);
+      oficialManualRef.current = false;
       onSaved();
       onClose();
     } catch (err: any) {
@@ -271,16 +339,18 @@ function NovoVeiculoDialog({ open, onClose, onSaved }: { open: boolean; onClose:
                   value={form.placa}
                   onChange={e => {
                     const nextPlate = e.target.value.toUpperCase();
-                    setForm((current) => ({
-                      ...current,
-                      placa: nextPlate,
-                      placa_oficial: '',
-                      status_placa: current.status_placa === 'suspeita_adulteracao' ? current.status_placa : 'regular',
-                      marca_modelo_consulta: '',
-                      ano_consulta: '',
-                      cor_consulta: '',
-                      tipo_consulta: '',
-                    }));
+                    setForm((current) => oficialManualRef.current
+                      ? { ...current, placa: nextPlate }
+                      : {
+                        ...current,
+                        placa: nextPlate,
+                        placa_oficial: '',
+                        status_placa: current.status_placa === 'suspeita_adulteracao' ? current.status_placa : 'regular',
+                        marca_modelo_consulta: '',
+                        ano_consulta: '',
+                        cor_consulta: '',
+                        tipo_consulta: '',
+                      });
                     setLookupStatus('idle');
                     setLookupMessage('');
                     setDuplicateInfo(null);
@@ -301,7 +371,11 @@ function NovoVeiculoDialog({ open, onClose, onSaved }: { open: boolean; onClose:
                   checked={plateMissing}
                   onCheckedChange={checked => {
                     const enabled = !!checked;
-                    setForm((current) => ({
+                    setForm((current) => oficialManualRef.current ? ({
+                      ...current,
+                      placa: enabled ? MISSING_PLATE_VALUE : '',
+                      status_placa: 'regular',
+                    }) : ({
                       ...current,
                       placa: enabled ? MISSING_PLATE_VALUE : '',
                       placa_oficial: '',
@@ -375,14 +449,26 @@ function NovoVeiculoDialog({ open, onClose, onSaved }: { open: boolean; onClose:
           </div>
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-1">
-              <Label>Placa oficial / real</Label>
+              <Label>Placa oficial / original</Label>
+              <div className="relative">
               <Input
                 value={form.placa_oficial}
-                onChange={e => set("placa_oficial", e.target.value.toUpperCase())}
-                placeholder="Preenchida pela consulta ou confirmação pericial"
-                className="bg-muted/40 font-mono uppercase"
+                onChange={e => { oficialManualRef.current = e.target.value.trim().length > 0; set("placa_oficial", e.target.value.toUpperCase()); }}
+                placeholder="Placa original da listagem (consulta automática)"
+                className="bg-muted/40 font-mono uppercase pr-9"
                 maxLength={8}
               />
+                {origStatus === 'loading' && <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 animate-spin text-muted-foreground" />}
+                {origStatus === 'found' && <CheckCircle2 className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-green-500" />}
+                {origStatus === 'error' && <AlertCircle className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-red-500" />}
+              </div>
+              {origStatus === 'found' && origMessage && <p className="text-xs text-green-500">{origMessage}</p>}
+              {origStatus === 'error' && origMessage && <p className="text-xs text-red-500">{origMessage}</p>}
+              {origAlert && (
+                <div className={`rounded-md border p-2 text-xs ${origAlert.startsWith('ALERTA') ? 'border-red-500/60 bg-red-500/10 font-semibold text-red-500' : 'border-yellow-500/60 bg-yellow-500/10 text-yellow-600'}`}>
+                  {origAlert}
+                </div>
+              )}
             </div>
             <div className="space-y-1">
               <Label>Status da placa</Label>
