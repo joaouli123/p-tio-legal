@@ -308,20 +308,35 @@ async function isAuthenticatedRequest(request: Request): Promise<boolean> {
   }
 }
 
+// Auth é por Bearer token (sem cookie), então liberar qualquer origem é seguro e permite o app (Expo web).
+const CORS_HEADERS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, OPTIONS',
+  'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+  'Access-Control-Max-Age': '86400',
+};
+
+function corsJson(body: unknown, init: ResponseInit = {}) {
+  const headers = new Headers(init.headers);
+  for (const [key, value] of Object.entries(CORS_HEADERS)) headers.set(key, value);
+  return Response.json(body, { ...init, headers });
+}
+
 export const Route = createFileRoute('/api/plate-lookup')({
   server: {
     handlers: {
+      OPTIONS: async () => new Response(null, { status: 204, headers: CORS_HEADERS }),
       GET: async ({ request }) => {
         const authenticated = await isAuthenticatedRequest(request);
         if (!authenticated) {
-          return Response.json(
+          return corsJson(
             { status: 'error', message: 'Sessão inválida ou expirada. Faça login novamente.' },
             { status: 401 },
           );
         }
 
         if (!allowLookupRequest(request)) {
-          return Response.json(
+          return corsJson(
             { status: 'error', message: 'Limite de consultas temporariamente atingido. Tente novamente em instantes.' },
             { status: 429, headers: { 'Retry-After': '60' } },
           );
@@ -331,12 +346,12 @@ export const Route = createFileRoute('/api/plate-lookup')({
         const plate = normalizePlate(url.searchParams.get('plate') ?? '');
 
         if (plate.length < 7) {
-          return Response.json({ status: 'error', message: 'Placa inválida.' }, { status: 400 });
+          return corsJson({ status: 'error', message: 'Placa inválida.' }, { status: 400 });
         }
 
         const apiPlacasToken = process.env.APIPLACAS_TOKEN || process.env.WDAPI2_TOKEN || process.env.VITE_WDAPI_TOKEN;
         if (!apiPlacasToken) {
-          return Response.json(
+          return corsJson(
             {
               status: 'unavailable',
               message: 'Consulta de placa indisponível. Configure APIPLACAS_TOKEN no servidor.',
@@ -349,7 +364,7 @@ export const Route = createFileRoute('/api/plate-lookup')({
           const result = await lookupWithApiPlacas(plate, apiPlacasToken);
 
           if (result.kind === 'found') {
-            return Response.json({
+            return corsJson({
               status: 'found',
               source: result.source,
               data: result.data,
@@ -357,17 +372,17 @@ export const Route = createFileRoute('/api/plate-lookup')({
           }
 
           if (result.kind === 'not_found') {
-            return Response.json({ status: 'not_found', message: result.message }, { status: 404 });
+            return corsJson({ status: 'not_found', message: result.message }, { status: 404 });
           }
 
           if (result.kind === 'unavailable') {
-            return Response.json({ status: 'unavailable', message: result.message }, { status: 503 });
+            return corsJson({ status: 'unavailable', message: result.message }, { status: 503 });
           }
 
-          return Response.json({ status: 'error', message: result.message }, { status: 502 });
+          return corsJson({ status: 'error', message: result.message }, { status: 502 });
         } catch (error) {
           console.error('plate lookup failed', error);
-          return Response.json(
+          return corsJson(
             {
               status: 'error',
               message: 'Falha ao consultar a placa em fontes externas.',
